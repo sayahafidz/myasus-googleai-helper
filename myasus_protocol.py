@@ -1,41 +1,42 @@
 # -*- coding: utf-8 -*-
 """
-MyASUS 兑换协议客户端  myasus_protocol.py
-=========================================
+MyASUS redemption protocol client  myasus_protocol.py
+=====================================================
 
-复现 MyASUS 客户端调用 ASUS 兑换后端的那一层：
-    POST {base}/Redemption/Event/ActivityList   查这台设备能领什么券（只读）
-    POST {base}/Member/Token                    用 member ticket 换短期 token（配额很窄）
-    POST {base}/Redemption/Event/Redeem         提交兑换（要 token + CheckNumber）
+Reproduces the layer of the MyASUS client that talks to the ASUS redemption backend:
+    POST {base}/Redemption/Event/ActivityList   check which coupons this device can claim (read-only)
+    POST {base}/Member/Token                    exchange a member ticket for a short-lived token (very tight quota)
+    POST {base}/Redemption/Event/Redeem         submit a redemption (needs token + CheckNumber)
 
-信封格式（X-AST-Crypto-Version: 2）
-    Authorization: basic base64(CallerID:CallerPW)   ← 由 KVBox 密文派生的密钥解出
+Envelope format (X-AST-Crypto-Version: 2)
+    Authorization: basic base64(CallerID:CallerPW)   ← derived from the KVBox ciphertext
     body = {
-        Content : base64(AES-GCM 密文去掉末尾 16 字节 tag),
+        Content : base64(AES-GCM ciphertext without the trailing 16-byte tag),
         Data    : base64(RSA-OAEP-SHA256(base64(aes_key))),
-        Nonce   : base64(12 字节随机),
-        Tag     : base64(密文最后 16 字节),
-        Timestamp: unix 秒
+        Nonce   : base64(12 random bytes),
+        Tag     : base64(last 16 bytes of the ciphertext),
+        Timestamp: unix seconds
     }
-    响应同样是 {Content, Nonce, Tag}，用同一个 aes_key 解。
+    The response is likewise {Content, Nonce, Tag}, decrypted with the same aes_key.
 
-CallerID / CallerPW / RSA 公钥 都在客户端二进制里，用 KVBox 混淆表 + 内嵌 AES-CBC 密文
-派生出来。这些常量不在本仓库里：放到 kv_extract.json（见 kv_extract.example.json），
-自己从本机 MyASUS 安装目录提取。仓库 .gitignore 已经挡住了它。
+CallerID / CallerPW / the RSA public key all live in the client binary, derived with the KVBox obfuscation
+table + the embedded AES-CBC ciphertext. These constants are not in this repository: put them in
+kv_extract.json (see kv_extract.example.json) and extract them yourself from the local MyASUS install
+directory. The repository .gitignore already excludes it.
 
-用法
-----
+Usage
+-----
     python myasus_protocol.py probe --sn SN --model MODEL [--proxy http://127.0.0.1:7897]
     python myasus_protocol.py token --ticket TICKET
     python myasus_protocol.py redeem --sn SN --model MODEL --cn CN --token TOKEN [--event Gemini_AI_Pro]
 
-返回码速查
-    Result 1  → 有资格、未兑换
-    Result 11 → 这台 SN 不在活动名单（地区/机型不符）
-    Result 23 → 机型字符串不对
-    Result 25 → 后端忙/处理失败，放慢再试
-    RedeemState 1 = 可兑换；2/3 = 已兑换或锁定
-    HTTP 429  → Member/Token 限流，停 10–30 分钟
+Return code cheat sheet
+    Result 1  → eligible, unredeemed
+    Result 11 → this SN is not on the campaign list (region/model mismatch)
+    Result 23 → wrong model string
+    Result 25 → backend busy/failed, slow down and retry
+    RedeemState 1 = redeemable; 2/3 = redeemed or locked
+    HTTP 429  → Member/Token rate limit, pause 10–30 minutes
 """
 import argparse
 import base64
@@ -67,8 +68,8 @@ EVENT_PLUS = "Google_AI_Plus"
 # ------------------------------------------------------------------ kvbox
 def kv_get(kv_key, app_name, secret_b64):
     """
-    KVBox 派生：用 app_name 的字符和当索引，从混淆表里拼出 AES 的 iv/key，
-    再解内嵌的 base64 密文，得到 {'Id': CallerID, 'Key': CallerPW}。
+    KVBox derivation: use the character sum of app_name as an index, assemble the AES iv/key from the
+    obfuscation table, then decrypt the embedded base64 ciphertext to get {'Id': CallerID, 'Key': CallerPW}.
     """
     h = sum(ord(c) for c in app_name) % 8
     s = kv_key[h]
@@ -101,7 +102,7 @@ def rsa_from_xml(xml):
     m = re.search(r"<Modulus>([^<]+)</Modulus>", xml)
     e = re.search(r"<Exponent>([^<]+)</Exponent>", xml)
     if not m or not e:
-        raise ValueError("RSAKeyValue 里找不到 Modulus/Exponent")
+        raise ValueError("Modulus/Exponent not found in RSAKeyValue")
     n = int.from_bytes(base64.b64decode(m.group(1)), "big")
     ee = int.from_bytes(base64.b64decode(e.group(1)), "big")
     return rsa.RSAPublicNumbers(ee, n).public_key()
@@ -110,10 +111,11 @@ def rsa_from_xml(xml):
 def load_kv(path=KV_FILE):
     if not os.path.exists(path):
         raise SystemExit(
-            "缺少 %s\n"
-            "这个文件放 ASUS 客户端里的 KVBox 混淆表 / 内嵌密文 / RSA 公钥，"
-            "结构见 kv_extract.example.json。\n"
-            "从本机 MyASUS 安装目录自己提取后再跑；它已被 .gitignore 挡住，不会进仓库。"
+            "missing %s\n"
+            "this file holds the KVBox obfuscation table / embedded ciphertext / RSA public key from the ASUS "
+            "client; the structure is in kv_extract.example.json.\n"
+            "extract them yourself from the local MyASUS install directory, then run again; it is excluded by "
+            ".gitignore and will not enter the repository."
             % path)
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -187,7 +189,7 @@ def classify(events):
         return "Pro (Google AI Pro 5TB)"
     if EVENT_PLUS in keys:
         return "Plus (Google AI Plus 400GB)"
-    return "无券 / 不在名单"
+    return "no coupon / not on the list"
 
 
 def summarize(obj):
@@ -199,7 +201,7 @@ def summarize(obj):
         "SN": obj.get("SN"),
         "Location": obj.get("Location"),
         "Events": keys,
-        "券类型": classify(events),
+        "coupon_type": classify(events),
     }
 
 
@@ -211,18 +213,18 @@ def cmd_probe(a):
                kv, payload, base=a.base, path=PATH_ACTIVITY, proxy=a.proxy)
     print("HTTP %s  %s" % (res["http"], res["url"]))
     if "json" not in res:
-        print("响应无法解包：%s" % res.get("raw"))
+        print("response could not be unpacked: %s" % res.get("raw"))
         return 1
     print(json.dumps(summarize(res["json"]), ensure_ascii=False, indent=2))
     if res["http"] == 429:
-        print("→ 429：Member/Token 限流，换节点或等 10–30 分钟")
+        print("→ 429: Member/Token rate limit; switch nodes or wait 10–30 minutes")
     return 0
 
 
 def cmd_token(a):
     kv = load_kv(a.kv)
     if "member_token_secret" not in kv:
-        print("kv_extract.json 缺少 member_token_secret / member_token_rsa")
+        print("kv_extract.json is missing member_token_secret / member_token_rsa")
         return 2
     payload = {"Ticket": a.ticket}
     res = seal(kv["member_token_secret"], kv["member_token_rsa"], "MemberToken",
@@ -253,9 +255,9 @@ def cmd_content(a):
         with urllib.request.urlopen(url, timeout=20) as r:
             jwt = r.read().decode("utf-8", "ignore").strip()
     except Exception as e:
-        print("拉取失败：%r" % (e,))
+        print("fetch failed: %r" % (e,))
         return 1
-    print("URL:", url, "长度", len(jwt))
+    print("URL:", url, "length", len(jwt))
     parts = jwt.split(".")
     if len(parts) >= 2:
         seg = parts[1] + "=" * (-len(parts[1]) % 4)
@@ -263,7 +265,7 @@ def cmd_content(a):
             claims = json.loads(base64.urlsafe_b64decode(seg).decode("utf-8"))
             print(json.dumps(claims, ensure_ascii=False, indent=2)[:4000])
         except Exception as e:
-            print("claims 解析失败：%r" % (e,))
+            print("failed to parse claims: %r" % (e,))
     return 0
 
 
@@ -272,7 +274,7 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description="MyASUS 兑换协议客户端")
+    ap = argparse.ArgumentParser(description="MyASUS redemption protocol client")
     ap.add_argument("cmd", choices=["probe", "token", "redeem", "content"])
     ap.add_argument("--sn", default="")
     ap.add_argument("--model", default="")
@@ -281,7 +283,7 @@ def main():
     ap.add_argument("--proxy", default="")
     ap.add_argument("--ticket", default="")
     ap.add_argument("--token", default="")
-    ap.add_argument("--cn", default="", help="CheckNumber，4 字符")
+    ap.add_argument("--cn", default="", help="CheckNumber, 4 characters")
     ap.add_argument("--event", default=EVENT_PRO)
     ap.add_argument("--cusid", default="")
     ap.add_argument("--email", default="")
@@ -289,7 +291,7 @@ def main():
     a = ap.parse_args()
 
     if a.cmd in ("probe", "redeem") and not a.sn:
-        print("--sn 必填")
+        print("--sn is required")
         return 2
     if a.cmd == "probe":
         return cmd_probe(a)

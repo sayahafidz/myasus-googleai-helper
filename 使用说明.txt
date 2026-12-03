@@ -1,110 +1,127 @@
-適用範圍聲明（重要）
-====================
-本工具僅適用於 ASUS（華碩）主板 / 華碩整機，且該機器必須已安裝並登入 Microsoft Store 版 MyASUS。
+Scope statement (important)
+===========================
+This tool only applies to ASUS motherboards / ASUS pre-built systems whose machine already has the
+Microsoft Store build of MyASUS installed and signed in.
 
-理由：MyASUS 讀設備資訊走的是 ASUS System Control Interface 驅動 + ASUSTeK WMI/ACPI 接口，
-非華碩硬件沒有這兩樣，序號與機型都取不到，工具在第一步（找不到 MyASUS 包）就會退出。
+Reason: MyASUS reads device information through the ASUS System Control Interface driver + the ASUSTeK
+WMI/ACPI interface. Non-ASUS hardware has neither, so neither serial nor model can be read, and the tool
+exits at the first step (MyASUS package not found).
 
-支援：ASUS 筆記本、ASUS 台式整機、使用 ASUS 主板的自裝機（前提是 MyASUS 能正常讀出序號）。
-不支援的環境：其他品牌整機、其他品牌主板、虛擬機、未安裝 MyASUS 的系統。
+Supported: ASUS laptops, ASUS desktop systems, self-built machines using an ASUS motherboard (provided
+MyASUS can read the serial normally).
+Not supported: other vendors' systems, other vendors' motherboards, virtual machines, and systems without
+MyASUS installed.
 
 
-MyASUS × Google AI 資格助手 — 使用說明
-========================================
+MyASUS × Google AI eligibility helper — usage notes
+====================================================
 
-【前提】
+[Prerequisites]
 1. Windows 10/11
-2. 已裝 Microsoft Store 版「MyASUS」，並且登录过一次（登录态会被复用）
-3. 网络能访问 asus.com（香港节点更稳）
-4. 注入引擎要管理員權限（右鍵「以管理員身份運行」）
+2. The Microsoft Store build of "MyASUS" is installed and has been signed in once (the session is reused)
+3. The network can reach asus.com (a Hong Kong node is more stable)
+4. The injection engine needs administrator rights (right-click → "Run as administrator")
 
-【用法】
-壓縮包裡有兩個 exe（都是單文件，首次啟動解包到 %TEMP%，慢一兩秒）：
-  MyASUS_GoogleAI_DIR.exe      一鍵：切地區 → 換序號 → 導航到券頁 → 讀 Result
-  MyASUS_Redeem_Worker.exe     兌換：循環點 Redeem → 填 CN → 抓激活鏈接
+[Usage]
+The zip contains two exes (both single-file; first launch unpacks to %TEMP%, adding a second or two):
+  MyASUS_GoogleAI_DIR.exe      one-click: switch region → swap serial → navigate to the coupon page → read Result
+  MyASUS_Redeem_Worker.exe     redeem: loop clicking Redeem → fill CN → capture the activation link
 
-双击 MyASUS_GoogleAI_DIR.exe
-  會提示：请输入要查资格的 15 位序號
-  · 直接回車 = 只切地區，用本機序號查（自己機器本來就符合機型時用這個）
-  · 輸入別的序號 = 引擎會把它注入進 MyASUS 內存，用那個序號去查
+Double-click MyASUS_GoogleAI_DIR.exe
+  It prompts: enter the 15-digit serial to check eligibility
+  · Press Enter directly = switch region only and query with the local serial (use this when your own
+    machine already matches the model list)
+  · Enter another serial = the engine injects it into MyASUS memory and queries with that serial
 
-脚本自动完成：
-  1) 把 MyASUS 地区切成 HK（备份原值到 crm_config.json.bak）
-  2) 重启 MyASUS，等自动登录
-  3) 设置 → 语言 → 中文 / 香港（这一步必须做，否则接口报 JSON 无效、永远拿不到结果）
-  4) 使用者中心 → 優惠券（导航结束会再刷一次券页，让客户端用注入后的序號重新请求）
-  5) 从 AsusApi 日志里读 QueryGoProValidate 的 Result
+The script then does everything automatically:
+  1) Switches the MyASUS region to HK (backing up the original value to crm_config.json.bak)
+  2) Restarts MyASUS and waits for auto sign-in
+  3) Settings → Language → Chinese / Hong Kong (this step is mandatory; otherwise the endpoint reports
+     invalid JSON and a result is never obtained)
+  4) User Center → Coupons (navigation refreshes the coupon page once more so the client re-requests with
+     the injected serial)
+  5) Reads the Result of QueryGoProValidate from the AsusApi log
 
-【注入是怎么做的（v2）】
-  老版本靠「等長覆蓋」字符串內容，只能等長，改長度頭還會讓 .NET 運行時崩（clr.dll 0xc0000005 / 退出碼 80131506）。
-  v2 引擎不再碰字符串內容：它在目標進程裡新造一個合法 .NET String 對象，
-  然後把 UserCenterPluginModel 裡 CurrentDeviceSN / CurrentDeviceModel 兩個引用欄位的 8 字節指針指過去。
-  所以：序號長度隨意、機型長度隨意，GC 也感知不到差異。
+[How injection works (v2)]
+  The old version overwrote string contents at equal length; it could only handle equal lengths, and
+  editing the length header crashed the .NET runtime (clr.dll 0xc0000005 / exit code 80131506).
+  The v2 engine no longer touches string contents: it builds a fresh, valid .NET String object inside the
+  target process and then points the 8-byte pointers of the two reference fields
+  CurrentDeviceSN / CurrentDeviceModel in UserCenterPluginModel at it.
+  So: any serial length, any model length, and the GC sees no difference.
 
-【只跑注入引擎】
-  python device_inject.py probe                        # 只看：字段在哪、現在填的是什麼
-  python device_inject.py patch --sn 目標序號           # 寫一次 + 讀回驗證
-  python device_inject.py watch --sn 目標序號 --model-override FA608PM --duration 1800
+[Running only the injection engine]
+  python device_inject.py probe                        # inspect only: where the fields are, what they hold
+  python device_inject.py patch --sn TARGET_SN          # write once + read back to verify
+  python device_inject.py watch --sn TARGET_SN --model-override FA608PM --duration 1800
   python device_inject.py models --discover-models "FA608PM,GM5HG0A,FX608JMR"
 
-  引擎默認每 20ms 校準一次（--interval 可調）。因为 MyASUS 进使用者中心时可能新建一个
-  UserCenterPluginModel（SN 是空串）或把字段重置回本机值，写一次不够，必须持续守着。
+  The engine recalibrates every 20 ms by default (adjustable with --interval). Because MyASUS may create a
+  new UserCenterPluginModel when entering the user center (with an empty-string SN) or reset the fields to
+  local values, a single write is not enough — it must be guarded continuously.
 
-【协议探针（不点 UI）】
-  python myasus_protocol.py probe --sn 目標序號 --model 機型 --proxy http://127.0.0.1:7897
-  需要 requests + cryptography，以及 kv_extract.json（结构见 kv_extract.example.json）。
-  kv_extract.json 是從本機 MyASUS 安裝目錄提取的 KVBox 密鑰，不隨倉庫分發。
+[Protocol probe (no UI clicks)]
+  python myasus_protocol.py probe --sn TARGET_SN --model MODEL --proxy http://127.0.0.1:7897
+  Requires requests + cryptography, plus kv_extract.json (structure in kv_extract.example.json).
+  kv_extract.json holds the KVBox keys extracted from the local MyASUS install directory; it is not
+  distributed with the repository.
 
-【结果怎么看】
-  客戶端日誌（GoProValidate）：
-    Result 0 / 1  → 有资格，去 App 里点领券
-    Result 2      → 没资格：这个序號已被别人注册过，或不在活动机型名单
-  協議接口（ActivityList）：
-    Result 1      → 有资格且未兑换，Events 里带 EventKey
-    Result 11     → 這台 SN 不在活動名單（地區/機型不符）
-    Result 23     → 機型字符串不對（用 --model-override 換）
-    Result 25     → 後端忙，放慢再試
-  RedeemState 1 = 可兑换；2 / 3 = 已兑换 / 已请求 / 锁定，换账号也没用
-  HTTP 429     → Member/Token 限流，停 10–30 分钟或换节点
-  没取到 Result → 多半是没登录完成 / 语言没切成香港，重跑一次
+[Reading the results]
+  Client log (GoProValidate):
+    Result 0 / 1  → eligible, go claim the coupon in the app
+    Result 2      → not eligible: this serial has already been registered by someone else, or the model is
+                    not on the campaign model list
+  Protocol endpoint (ActivityList):
+    Result 1      → eligible and unredeemed; Events carries the EventKey
+    Result 11     → this SN is not on the campaign list (region/model mismatch)
+    Result 23     → wrong model string (use --model-override)
+    Result 25     → backend busy; slow down and retry
+  RedeemState 1 = redeemable; 2 / 3 = redeemed / requested / locked, switching accounts will not help
+  HTTP 429     → Member/Token rate limit; pause 10–30 minutes or switch nodes
+  No Result obtained → most likely sign-in did not finish, or the language was not switched to Hong Kong;
+                        run it again
 
-【券的档位】
-  Gemini_AI_Pro    → Google AI Pro（5TB，US$19.99/月）
-  Google_AI_Plus   → Google AI Plus（400GB，US$4.99/月）
+[Coupon tiers]
+  Gemini_AI_Pro    → Google AI Pro (5TB, US$19.99/month)
+  Google_AI_Plus   → Google AI Plus (400GB, US$4.99/month)
 
-【兌換 worker（自動點 Redeem）】
-  打包版（先在 App 裡停在「使用者中心 → 會員專屬優惠券」並登入）：
-    MyASUS_Redeem_Worker.exe --cn 4Y5F --sn 目標序號 --no-engine --dry-run
-    MyASUS_Redeem_Worker.exe --cn 4Y5F --sn 目標序號 --no-engine --attempts 1
-    注意：打包版沒有 device_inject.py，--sn 只用來命名激活鏈接；要換序號先用 DIR.exe 注入
+[Redeem worker (clicks Redeem automatically)]
+  Packaged build (first park the app on "User Center → Member exclusive coupons" and sign in):
+    MyASUS_Redeem_Worker.exe --cn 4Y5F --sn TARGET_SN --no-engine --dry-run
+    MyASUS_Redeem_Worker.exe --cn 4Y5F --sn TARGET_SN --no-engine --attempts 1
+    Note: the packaged build has no device_inject.py, so --sn is only used to name the activation link;
+    to swap the serial, inject first with DIR.exe
 
-  源碼版：
-  python redeem_worker.py --cn FLD7 --sn 目標序號 --model 機型
-  python redeem_worker.py --cn FLD7 --sn 目標序號 --attempts 20 --interval 0.3
-  python redeem_worker.py --cn FLD7 --sn 目標序號 --dry-run     只確認按鈕在，不點
-  python redeem_worker.py --cn FLD7 --ps1-only                  只生成 ps1，自己改
+  Source build:
+  python redeem_worker.py --cn FLD7 --sn TARGET_SN --model MODEL
+  python redeem_worker.py --cn FLD7 --sn TARGET_SN --attempts 20 --interval 0.3
+  python redeem_worker.py --cn FLD7 --sn TARGET_SN --dry-run     only confirm the button exists, do not click
+  python redeem_worker.py --cn FLD7 --ps1-only                  only generate the ps1, edit it yourself
 
-  它做的事：
-    1) 確認 AsusMyASUS.exe 在跑（不在就退出）
-    2) 起 device_inject.py watch 守住字段（--no-engine 可關）
-    3) 循環：導航到券頁 → 點 RedeemItemButton → 填 CnTF → 點 SubmitBtn
-       → 等彈窗（成功文案 successful / Success! / Redeem code / Congratulations / Open Google）
-    4) 成功後讀剪貼板裡的 Google 鏈接 → activation_link_<SN>.txt，並打印 ACTIVATION_LINK=
-    Ctrl+C 寫 redeem.stop，當前一輪跑完就停
+  What it does:
+    1) Confirms AsusMyASUS.exe is running (exits if not)
+    2) Starts device_inject.py watch to guard the fields (disable with --no-engine)
+    3) Loop: navigate to the coupon page → click RedeemItemButton → fill CnTF → click SubmitBtn
+       → wait for the dialog (success text successful / Success! / Redeem code / Congratulations / Open Google)
+    4) On success, read the Google link from the clipboard → activation_link_<SN>.txt, and print ACTIVATION_LINK=
+    Ctrl+C writes redeem.stop; it stops after the current round finishes
 
-  參數：--cn（必填 4 位）、--sn、--model、--model-override、--attempts（0=無限）、
-        --interval（默認 0.3）、--submit-delay（默認 0.8）、--dry-run、--no-engine、--ps1-only
-  日誌：redeem_worker.log（同目錄），全程一個文件，失敗彈窗原文也在裡面
+  Parameters: --cn (required, 4 characters), --sn, --model, --model-override, --attempts (0 = unlimited),
+              --interval (default 0.3), --submit-delay (default 0.8), --dry-run, --no-engine, --ps1-only
+  Log: redeem_worker.log (same directory), one file for the whole run; failure dialog text is captured there too
 
-【常见坑】
-  · 券页一直「There are no events or coupons available」：App 新建了 SN 为空串的实例。
-    先跑 device_inject.py probe 确认能看到字段块，再在 App 里重点一次「會員專屬優惠券」。
-  · 注入后 App 闪退：那是老方案的 CLR 崩溃，重启用 v2 引擎即可，磁盘无残留。
-  · 连续点 Redeem 会很快 429：UI 模式每兑换一次消耗一个 Member/Token。
+[Common pitfalls]
+  · The coupon page keeps saying "There are no events or coupons available": the app created an instance
+    with an empty-string SN. Run device_inject.py probe first to confirm the field block is visible, then
+    click "Member exclusive coupons" again in the app.
+  · The app crashes after injection: that is a CLR crash from the old approach; restart and use the v2
+    engine, which leaves nothing on disk.
+  · Clicking Redeem repeatedly gets 429 quickly: each UI-mode redemption consumes one Member/Token.
 
-【注意】
-· 注入只在本次 App 运行期间有效，App 重启就恢复真值，磁盘无痕。
-· 还原地区：MyASUS_GoogleAI_DIR.exe --restore
-· 报告：%LOCALAPPDATA%\MyASUS-GoogleAI-OneClick\report.txt
-· 注入日誌：脚本同目录 inject.log
-· 机型名单（687 款）：https://dlcdnwebimgs.asus.com/files/media/202607/19800b40-fe82-4c4d-b0c7-96b2e9af5ff9/model.json
+[Notes]
+· Injection is valid only for the current app run; restarting the app restores the real values and leaves
+  nothing on disk.
+· Restore the region: MyASUS_GoogleAI_DIR.exe --restore
+· Report: %LOCALAPPDATA%\MyASUS-GoogleAI-OneClick\report.txt
+· Injection log: inject.log, next to the script
+· Model list (687 models): https://dlcdnwebimgs.asus.com/files/media/202607/19800b40-fe82-4c4d-b0c7-96b2e9af5ff9/model.json

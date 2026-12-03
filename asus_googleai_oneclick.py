@@ -1,38 +1,43 @@
 # -*- coding: utf-8 -*-
 """
-MyASUS google AI 資格 一鍵助手 (asus_googleai_oneclick.py)
-=========================================================
-給朋友用：單檔、免安裝、只用標準庫。
+MyASUS Google AI eligibility one-click helper (asus_googleai_oneclick.py)
+========================================================================
+Made for friends: single file, no install, standard library only.
 
-適用範圍聲明（重要）
---------------------
-本工具僅適用於 ASUS（華碩）主板 / 華碩整機，且該機器必須已安裝並登入 Microsoft Store 版 MyASUS。
-理由：MyASUS 讀設備資訊走的是 ASUS System Control Interface 驅動 + ASUSTeK WMI/ACPI 接口，
-非華碩硬件沒有這兩樣，序號與機型都取不到，工具在第一步（找不到 MyASUS 包）就會退出。
+Scope statement (important)
+---------------------------
+This tool only applies to ASUS motherboards / ASUS pre-built systems whose machine already has the
+Microsoft Store build of MyASUS installed and signed in.
+Reason: MyASUS reads device information through the ASUS System Control Interface driver + the ASUSTeK
+WMI/ACPI interface; non-ASUS hardware has neither, so neither serial nor model can be read, and the tool
+exits at the first step (MyASUS package not found).
 
-支援：ASUS 筆記本、ASUS 台式整機、使用 ASUS 主板的自裝機（前提是 MyASUS 能正常讀出序號）。
-不支援：其他品牌整機、其他品牌主板、虛擬機、以及未安裝 MyASUS 的環境。
-本工具不對非華碩環境做任何適配，也不提供繞過廠商校驗的手段。
+Supported: ASUS laptops, ASUS desktop systems, self-built machines using an ASUS motherboard (provided
+MyASUS can read the serial normally).
+Not supported: other vendors' systems, other vendors' motherboards, virtual machines, and systems without
+MyASUS installed.
+This tool makes no adaptation for non-ASUS environments and offers no means of bypassing vendor checks.
 
-它做的事（全自動）：
-  1. 找到 MyASUS（商店版），讀本機真實序號與機型
-  2. 把 MyASUS 的地區設定切成 HK（備份原檔）
-  3. 重啟 MyASUS，等它讀完 WMI
-  4. 把你輸入的序號注入進 MyASUS 記憶體（等長覆蓋，不改長度頭，安全）
-  5. 自動把介面語言切成「中文/香港」（RegionCode 才會變成 zh-Hant-HK）
-  6. 自動點到「使用者中心 → 優惠券」並讀 AsusApi 日誌回報結果
+What it does (fully automatic):
+  1. Locates MyASUS (Store build) and reads the machine's real serial and model
+  2. Switches MyASUS's region setting to HK (backing up the original file)
+  3. Restarts MyASUS and waits for it to finish reading WMI
+  4. Injects the serial you enter into MyASUS memory (equal-length overwrite, length header untouched, safe)
+  5. Automatically switches the UI language to Chinese/Hong Kong (only then does RegionCode become zh-Hant-HK)
+  6. Automatically clicks through to "User Center → Coupons" and reads the AsusApi log to report the result
 
-用法：
+Usage:
     python asus_googleai_oneclick.py
     python asus_googleai_oneclick.py --sn T9NRCX05C44038B
-    python asus_googleai_oneclick.py --no-inject          (只切地區，不換機)
-    python asus_googleai_oneclick.py --restore            (還原：地區回 CN、移除守護)
+    python asus_googleai_oneclick.py --no-inject          (switch region only, do not swap machine)
+    python asus_googleai_oneclick.py --restore            (restore: region back to CN, remove the guard)
 
-判讀：
-    Result 0/1  -> 這個序號有資格，去 App 點領取
-    Result 2    -> 這個序號查不到可用權益（多半已被原機主註冊過，或機型不在名單）
+Reading the result:
+    Result 0/1  -> this serial is eligible, go claim it in the app
+    Result 2    -> no usable entitlement for this serial (usually already registered by the original
+                   owner, or the model is not on the campaign list)
 
-需求：Windows 10/11 + MyASUS（Microsoft Store 版）+ Python 3.8+
+Requirements: Windows 10/11 + MyASUS (Microsoft Store build) + Python 3.8+
 """
 
 import ctypes
@@ -102,7 +107,7 @@ k32.Process32FirstW.argtypes = [wt.HANDLE, ctypes.POINTER(PE32)]
 k32.Process32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(PE32)]
 
 
-# ------------------------------ 输出 / 日志 ------------------------------
+# ------------------------------ output / logging ------------------------------
 def log(msg, echo=True):
     line = "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
     try:
@@ -120,7 +125,7 @@ def hr(t):
     log(t)
 
 
-# ------------------------------ 环境探测 ------------------------------
+# ------------------------------ environment probing ------------------------------
 def ps(cmd, timeout=40, retries=3):
     full = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd]
     for _ in range(retries):
@@ -137,7 +142,7 @@ def ps(cmd, timeout=40, retries=3):
 
 
 def pkg_location():
-    # 1) 注册表：AppModel 仓库里有完整包名（含版本），拼出 WindowsApps 路径最稳
+    # 1) Registry: the AppModel repository holds the full package name (with version); building the WindowsApps path from it is the most reliable
     try:
         import winreg
         base = (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
@@ -157,7 +162,7 @@ def pkg_location():
                     return cand
     except Exception:
         pass
-    # 2) 退回 PowerShell 查询
+    # 2) Fall back to a PowerShell query
     out = ps("(Get-AppxPackage %s).InstallLocation" % APP_FAMILY, 60)
     for line in out.replace("\r", "\n").split("\n"):
         line = line.strip()
@@ -227,7 +232,7 @@ def kill_app():
         ps("Stop-Process -Name AsusMyASUS -Force -ErrorAction SilentlyContinue", 15, retries=1)
     left = find_pids()
     if left:
-        log("⚠ 有进程没杀掉：%s（请手动退出 MyASUS）" % left)
+        log("⚠ process(es) could not be killed: %s (quit MyASUS manually)" % left)
     return not left
 
 
@@ -242,19 +247,19 @@ def launch_app(exe):
     return True
 
 
-# ------------------------------ 地区配置 ------------------------------
+# ------------------------------ region configuration ------------------------------
 def set_region_hk():
     if not os.path.exists(CRM_CFG):
-        log("crm_config.json 不存在（MyASUS 首次启动后会生成），跳过地区改写")
+        log("crm_config.json not found (MyASUS creates it on first launch); skipping region rewrite")
         return None
     if not os.path.exists(CRM_BAK):
         shutil.copy2(CRM_CFG, CRM_BAK)
-        log("已备份地区配置 → %s" % CRM_BAK)
+        log("region config backed up → %s" % CRM_BAK)
     try:
         with open(CRM_CFG, "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
     except Exception as e:
-        log("读取 crm_config.json 失败：%r" % (e,))
+        log("failed to read crm_config.json: %r" % (e,))
         return None
     before = cfg.get("region")
     cfg["region"] = "HK"
@@ -272,16 +277,16 @@ def set_region_hk():
             last = e
             time.sleep(1.2)
     if last is not None:
-        log("⚠ 改地区失败（%r）：MyASUS 还占着这个文件，请先完全退出 MyASUS 再跑一次。" % (last,))
+        log("⚠ failed to change region (%r): MyASUS still holds the file; quit MyASUS completely and run again." % (last,))
         return before
-    log("地区 %s → HK" % before)
+    log("region %s → HK" % before)
     return before
 
 
 def restore_region():
     if os.path.exists(CRM_BAK):
         shutil.copy2(CRM_BAK, CRM_CFG)
-        log("地区配置已还原")
+        log("region config restored")
     else:
         if os.path.exists(CRM_CFG):
             with open(CRM_CFG, "r", encoding="utf-8-sig") as f:
@@ -289,10 +294,10 @@ def restore_region():
             cfg["region"] = "CN"
             with open(CRM_CFG, "w", encoding="utf-8-sig") as f:
                 json.dump(cfg, f, ensure_ascii=False, separators=(",", ":"))
-            log("没有备份，直接写回 region=CN")
+            log("no backup found; writing region=CN directly")
 
 
-# ------------------------------ 内存注入 ------------------------------
+# ------------------------------ memory injection ------------------------------
 def open_proc(pid):
     for _ in range(4):
         h = k32.OpenProcess(PROCESS_ALL, False, pid)
@@ -331,16 +336,17 @@ def write(h, addr, data):
 
 def patch_once(pid, old, new):
     """
-    旧方案（v1）：等长覆盖现成的 .NET String 对象。
+    Legacy approach (v1): equal-length overwrite of an existing .NET String object.
 
-    只保留作对照：它要求 len(old)==len(new)，且目标字符串必须已经在堆里出现过。
-    v2 由 device_inject.py 接管 —— 换个引用指针，长度随便，不需要堆里已有该字符串。
+    Kept only as a comparison: it requires len(old)==len(new), and the target string must already exist in
+    the heap. v2 is handled by device_inject.py — swap the reference pointer instead; any length works and
+    the string need not exist in the heap yet.
     """
     if len(old) != len(new):
-        return 0, 0, "长度不一致(%d vs %d) 跳过" % (len(old), len(new))
+        return 0, 0, "length mismatch (%d vs %d), skipping" % (len(old), len(new))
     h = open_proc(pid)
     if not h:
-        return 0, 0, "OpenProcess 失败"
+        return 0, 0, "OpenProcess failed"
     oldb = old.encode("utf-16-le")
     payload = new.encode("utf-16-le")
     targets = []
@@ -356,7 +362,7 @@ def patch_once(pid, old, new):
             addr = base + size
             if mbi.State != MEM_COMMIT or (prot & 0xFF) not in WRITABLE:
                 continue
-            if (prot & PAGE_GUARD) or mbi.Type != 0x20000:      # 只写私有堆
+            if (prot & PAGE_GUARD) or mbi.Type != 0x20000:      # private heap only
                 continue
             d = read(h, base, size)
             if not d or oldb not in d:
@@ -380,11 +386,11 @@ def patch_once(pid, old, new):
 
 class Guard(threading.Thread):
     """
-    跟随 MyASUS 进程，用 device_inject 引擎（v2）持续保持注入。
+    Follows the MyASUS process and keeps the injection alive with the device_inject engine (v2).
 
-    v2 做的事：不等长、不改内容，只把 UserCenterPluginModel 里
-    CurrentDeviceSN / CurrentDeviceModel 两个引用字段指向新构造的 .NET String 对象。
-    目标字符串由 VirtualAllocEx 在目标进程里现造，任意长度都行。
+    What v2 does: no equal-length constraint, no content edits — it points the two reference fields
+    CurrentDeviceSN / CurrentDeviceModel in UserCenterPluginModel at newly constructed .NET String objects.
+    The target strings are built inside the target process with VirtualAllocEx, so any length works.
     """
 
     def __init__(self, sn, model="", model_override="", duration=0):
@@ -407,24 +413,24 @@ class Guard(threading.Thread):
 
     def run(self):
         if not self.sn:
-            log("守护：未指定注入序號，跳过内存注入")
+            log("Guard: no injection serial given, skipping memory injection")
             return
         try:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             import device_inject as di
         except Exception as e:
-            log("守护：加载 device_inject.py 失败 %r（把它放在脚本同目录）" % (e,))
+            log("Guard: failed to load device_inject.py %r (put it next to this script)" % (e,))
             return
         di.setup_logging(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                       "inject.log"), quiet=True)
         ns = self._ns()
         models = di.collect_models(ns)
-        log("守护：注入序號 %s，机型锚点 %r" % (self.sn, models))
+        log("Guard: injecting serial %s, model anchors %r" % (self.sn, models))
         t0 = time.time()
         deadline = (t0 + self.duration) if self.duration else None
         while not self.stop_flag.is_set():
             if deadline and time.time() > deadline:
-                log("守护：到时退出")
+                log("Guard: duration reached, exiting")
                 return
             pids = di.find_pids(EXE_NAME)
             if not pids:
@@ -435,11 +441,13 @@ class Guard(threading.Thread):
                 di.run_for_pid(pids[0], ns, models, deadline, True,
                                lambda: self.stop_flag.is_set())
             except Exception as e:
-                log("守护异常：%r" % (e,))
+                log("Guard error: %r" % (e,))
             time.sleep(1.0)
 
 
-# ------------------------------ 界面自动化 ------------------------------
+# ------------------------------ UI automation ------------------------------
+# The Chinese strings inside PS_NAV are intentional UI literals: they match the client's localized control
+# names, so they must not be translated.
 PS_NAV = r'''
 $ErrorActionPreference='SilentlyContinue'
 Add-Type -AssemblyName UIAutomationClient
@@ -540,7 +548,7 @@ $o += 'uc=' + (Click-Pat '使用者中心|User Center')
 Start-Sleep -Seconds 6
 $o += 'coupon=' + (Click-Pat '優惠券|Coupon')
 Start-Sleep -Seconds 13
-# 注入是持续校准的：再刷一次券页，让客户端用注入后的 SN/机型重新请求
+# Injection is continuously recalibrated: refresh the coupon page once more so the client re-requests with the injected SN/model
 $o += 'refresh=' + (Click-Pat '優惠券|Coupon|Member exclusive coupons')
 Start-Sleep -Seconds 9
 $hits=@()
@@ -558,7 +566,7 @@ Write-Output $line
 def run_nav():
     fd, path = tempfile.mkstemp(suffix=".ps1", prefix="myasus_nav_")
     os.close(fd)
-    with open(path, "w", encoding="utf-8-sig") as f:   # BOM：PowerShell 5.1 解析中文必需
+    with open(path, "w", encoding="utf-8-sig") as f:   # BOM: PowerShell 5.1 needs it to parse the Chinese UI strings
         f.write(PS_NAV)
     try:
         nav_out = os.path.join(tempfile.gettempdir(), "myasus_nav_out.txt")
@@ -588,7 +596,7 @@ def run_nav():
             pass
 
 
-# ------------------------------ 结果判读 ------------------------------
+# ------------------------------ result interpretation ------------------------------
 def latest_api_log():
     fs = sorted(glob.glob(os.path.join(LOCALSTATE, "log", "AsusApi_*.log")), key=os.path.getmtime)
     return fs[-1] if fs else None
@@ -607,7 +615,7 @@ def api_offset():
 def last_result(since=None):
     p, off = (since if isinstance(since, tuple) and since[0] else (latest_api_log(), 0))
     if not p:
-        return None, "找不到 AsusApi 日志"
+        return None, "AsusApi log not found"
     try:
         with open(p, "r", encoding="utf-8", errors="ignore") as f:
             if off:
@@ -617,27 +625,27 @@ def last_result(since=None):
                     pass
             data = f.read()[-400000:]
     except Exception as e:
-        return None, "读取日志失败 %r" % (e,)
+        return None, "failed to read log: %r" % (e,)
     m = re.findall(r"QueryGoProValidate model:\s*([\w-]+),\s*Result\s*(\d+)", data)
     if m:
         return m[-1], None
     if "GoProValidate :JSON" in data:
-        return None, "请求返回空（多半还没登录完成，或界面语言没切成香港）"
-    return None, "日志里没有 GoProValidate 请求（没点到优惠券页）"
+        return None, "request returned empty (most likely sign-in has not finished, or the UI language was not switched to Hong Kong)"
+    return None, "no GoProValidate request in the log (the coupon page was never reached)"
 
 
 def verdict(res):
     if not res:
-        return "未取到结果"
+        return "no result obtained"
     model, code = res
     if code in ("0", "1"):
-        return "有资格（Result %s，机型 %s）→ 现在去 App 点领券" % (code, model)
+        return "eligible (Result %s, model %s) → go claim the coupon in the app now" % (code, model)
     if code == "2":
-        return "无可用权益（Result 2，机型 %s）→ 该序號已被注册过或不在活动名单" % model
-    return "业务码 Result %s（机型 %s）" % (code, model)
+        return "no usable entitlement (Result 2, model %s) → the serial is already registered or not on the campaign list" % model
+    return "business code Result %s (model %s)" % (code, model)
 
 
-# ------------------------------ 主流程 ------------------------------
+# ------------------------------ main flow ------------------------------
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -662,50 +670,50 @@ def main():
             except ValueError:
                 dur = 0
 
-    hr("MyASUS × Google AI 資格 一鍵助手")
+    hr("MyASUS × Google AI eligibility one-click helper")
     loc = pkg_location()
     if not loc:
-        log("✗ 没找到 MyASUS（Microsoft Store 版）。先从商店装好 MyASUS，登录一次再回来。")
+        log("✗ MyASUS (Microsoft Store build) not found. Install it from the Store, sign in once, then come back.")
         return 2
     exe = os.path.join(loc, "MyASUS", EXE_NAME)
-    log("MyASUS 目录：%s" % loc)
+    log("MyASUS directory: %s" % loc)
 
     if restore:
         kill_app()
         restore_region()
-        log("已还原。重新打开 MyASUS 即回到原始状态。")
+        log("Restored. Reopen MyASUS to return to the original state.")
         return 0
 
     real_sn, model = local_machine()
-    log("本机序號：%s    机型：%s" % (real_sn or "(读不到)", model or "(读不到)"))
+    log("local serial: %s    model: %s" % (real_sn or "(unreadable)", model or "(unreadable)"))
     if not real_sn:
-        log("✗ 读不到本机序號，WMI 异常，先跳过后面步骤")
+        log("✗ could not read the local serial; WMI is misbehaving, skipping the remaining steps")
         return 2
 
     if no_inject:
         target = real_sn
-        log("模式：只切地区，不换机（注入序號 = 本机）")
+        log("Mode: region switch only, no machine swap (injected serial = local)")
     else:
         if sn_arg:
             target = sn_arg.strip().upper()
         else:
             print()
-            print("  请输入要用来查资格的 15 位序號（机器背面 / 包装箱贴纸）")
-            print("  直接回车 = 用本机序號 %s（只切地区）" % real_sn)
+            print("  Enter the 15-digit serial to use for the eligibility check (back of the machine / sticker on the box)")
+            print("  Press Enter directly = use the local serial %s (region switch only)" % real_sn)
             try:
-                typed = input("  序號: ").strip().upper()
+                typed = input("  Serial: ").strip().upper()
             except EOFError:
                 typed = ""
             target = typed or real_sn
         if not re.fullmatch(r"[A-Z0-9]{6,24}", target):
-            log("✗ 序號格式不对：只允许大写字母和数字，6–24 位")
+            log("✗ bad serial format: uppercase letters and digits only, 6–24 characters")
             return 2
 
-    log("目标序號：%s（%d 位）" % (target, len(target)))
+    log("target serial: %s (%d characters)" % (target, len(target)))
     if model_override:
-        log("同时把机型改成：%s" % model_override)
+        log("also changing the model to: %s" % model_override)
     if target != real_sn:
-        log("注入方式：v2 引擎现造字符串对象 + 换引用指针 —— 长度不必和本机一致。")
+        log("Injection: the v2 engine builds a fresh string object and swaps the reference pointer — length does not need to match the local serial.")
 
     kill_app()
     for _ in range(12):
@@ -716,8 +724,8 @@ def main():
     log_off = api_offset()
     set_region_hk()
 
-    hr("重启 MyASUS")
-    log("启动 MyASUS …")
+    hr("Restarting MyASUS")
+    log("Launching MyASUS …")
     launch_app(exe)
     t_launch = time.time()
     win_ok = False
@@ -726,17 +734,17 @@ def main():
         if find_pids() and has_window():
             win_ok = True
             break
-    log(("窗口就绪（%.0fs）" % (time.time() - t_launch)) if win_ok
-        else "窗口 90 秒内没出现，仍继续尝试导航")
+    log(("window ready (%.0fs)" % (time.time() - t_launch)) if win_ok
+        else "window did not appear within 90 s; still attempting navigation")
 
-    log("等待 MyASUS 完成启动与自动登录（约 12 秒）…")
+    log("Waiting for MyASUS to finish starting and auto-signing in (~12 s) …")
     time.sleep(12)
     guard = Guard(target, model, model_override, dur)
     if target:
         guard.start()
         time.sleep(5)
         if not find_pids():
-            log("⚠ 注入后 App 退出（.NET 运行时拒绝了字符串改写）。本次降级为不注入，重启后再导航。")
+            log("⚠ the app exited after injection (the .NET runtime rejected the string rewrite). Falling back to no injection this run; restarting before navigation.")
             guard.stop_flag.set()
             target = ""
             inject_failed = True
@@ -746,10 +754,10 @@ def main():
                 time.sleep(2)
                 if find_pids() and has_window():
                     break
-            log("App 已重启（不注入）")
+            log("app restarted (no injection)")
     time.sleep(4)
 
-    hr("自动导航：設订 → 中文/香港 → 使用者中心 → 優惠券")
+    hr("Automatic navigation: Settings → Chinese/Hong Kong → User Center → Coupons")
     out = run_nav()
     for seg in out.split(";;"):
         seg = seg.strip()
@@ -758,31 +766,31 @@ def main():
 
     time.sleep(4)
     res, why = last_result(log_off)
-    hr("结果")
+    hr("Result")
     if res:
-        log("QueryGoProValidate：机型 %s，Result %s" % res)
+        log("QueryGoProValidate: model %s, Result %s" % res)
     else:
-        log("未取到 Result：%s" % why)
-    log("判读：" + verdict(res))
+        log("no Result obtained: %s" % why)
+    log("verdict: " + verdict(res))
 
     rep = os.path.join(WORK, "report.txt")
     try:
         with open(rep, "w", encoding="utf-8") as f:
-            f.write("MyASUS Google AI 一键助手 报告\n")
-            f.write("时间: %s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
-            f.write("本机序號: %s\n机型: %s\n目标序號: %s\n" % (real_sn, model, target or "(未注入)"))
-            f.write("导航: %s\n" % out)
-            f.write("结果: %s\n判读: %s\n" % (res, verdict(res)))
-        log("报告已存：%s" % rep)
+            f.write("MyASUS Google AI one-click helper report\n")
+            f.write("Time: %s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+            f.write("Local serial: %s\nModel: %s\nTarget serial: %s\n" % (real_sn, model, target or "(not injected)"))
+            f.write("Navigation: %s\n" % out)
+            f.write("Result: %s\nVerdict: %s\n" % (res, verdict(res)))
+        log("report saved: %s" % rep)
     except Exception:
         pass
 
     if target:
-        log("内存注入守护已跑（细节见 inject.log）；改动只在 MyASUS 进程内存，重启即恢复。")
+        log("the memory-injection guard has run (details in inject.log); changes live only in MyASUS process memory and are reverted on restart.")
     if inject_failed:
-        log("⚠ 本次注入没成功：上面这个 Result 是【本机序號】的结果，不能代表你输入的序號。")
+        log("⚠ this injection did not succeed: the Result above is for the [local serial] and does not represent the serial you entered.")
     guard.stop_flag.set()
-    log("如果 App 里已经是「沒有可參加的活動」，就是这个序號没资格，换一个序號重跑即可。")
+    log("If the app already shows \"No events available\", this serial is not eligible; rerun with a different serial.")
     return 0
 
 

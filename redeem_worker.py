@@ -1,47 +1,48 @@
 # -*- coding: utf-8 -*-
 """
-MyASUS 兑换 worker  redeem_worker.py
-====================================
+MyASUS redemption worker  redeem_worker.py
+==========================================
 
-把「点 Redeem → 填 Check Number → 提交 → 等结果 → 抓激活链接」这条链路跑成循环。
+Runs the chain "click Redeem → fill Check Number → submit → wait for result → capture activation link" as
+a loop.
 
-为什么是 PowerShell 而不是纯 Python
-------------------------------------
-MyASUS 是 WinUI/UWP，控件树要走 UI Automation。PowerShell 自带
-UIAutomationClient / UIAutomationTypes 两套 .NET 程序集，不用装 pywin32/comtypes；
-Python 只负责参数、进程、注入守护和结果落盘。
+Why PowerShell instead of pure Python
+-------------------------------------
+MyASUS is WinUI/UWP, so the control tree requires UI Automation. PowerShell ships the
+UIAutomationClient / UIAutomationTypes .NET assemblies, so pywin32/comtypes need not be installed;
+Python only handles arguments, processes, the injection guard, and writing results to disk.
 
-控件（MyASUS 4.0.82.0 实测）
----------------------------
-    RedeemItemButton          AutomationId  券上的 Redeem 按钮
-    CnTF                      AutomationId  Check Number 输入框
-    SubmitBtn                 AutomationId  提交
-    OKBtn                     AutomationId  结果弹窗确定
-    「使用者中心 / User Center」            Name  侧栏
-    「會員專屬優惠券 / Member exclusive coupons」 Name  券页
+Controls (measured on MyASUS 4.0.82.0)
+--------------------------------------
+    RedeemItemButton          AutomationId  the Redeem button on the coupon
+    CnTF                      AutomationId  Check Number input box
+    SubmitBtn                 AutomationId  submit
+    OKBtn                     AutomationId  OK on the result dialog
+    "User Center" (使用者中心)                    Name  sidebar
+    "Member exclusive coupons" (會員專屬優惠券)   Name  coupon page
 
-成功文案：successful | Success! | Redeem code | redeem code | Congratulations |
-          Open Google | Redemption complete
-失败文案：Redemption failed | backend | Error message | Please try again | 發生錯誤
+Success text: successful | Success! | Redeem code | redeem code | Congratulations |
+              Open Google | Redemption complete
+Failure text: Redemption failed | backend | Error message | Please try again | 發生錯誤
 
-成功之后客户端会把 Google 兑换链接放进剪贴板，worker 读出来存成
-activation_link_<SN>.txt，并打印 ACTIVATION_LINK=...
+After success the client puts the Google redemption link on the clipboard; the worker reads it, saves it as
+activation_link_<SN>.txt, and prints ACTIVATION_LINK=...
 
-用法
-----
+Usage
+-----
     python redeem_worker.py --cn FLD7 --sn T9NRCX05C44038B --model FA608PM
     python redeem_worker.py --cn FLD7 --sn XXX --attempts 20 --interval 0.3
-    python redeem_worker.py --cn FLD7 --sn XXX --dry-run      # 只确认控件在，不点
-    python redeem_worker.py --cn FLD7 --sn XXX --ps1-only     # 只生成 ps1
+    python redeem_worker.py --cn FLD7 --sn XXX --dry-run      # only confirm the controls exist, do not click
+    python redeem_worker.py --cn FLD7 --sn XXX --ps1-only     # only generate the ps1
 
-    --no-engine   不自动起 device_inject 守护（已经在别处跑着时用）
-    Ctrl+C        停：写 stop 文件，当前一轮结束后退出
+    --no-engine   do not start the device_inject guard automatically (use when it is already running elsewhere)
+    Ctrl+C        stop: write the stop file, exit after the current round
 
-前置
-----
-* MyASUS 已登录，并且停在「使用者中心 → 會員專屬優惠券」页
-* 已用 device_inject.py 把目标 SN / 机型注入好（本脚本默认会帮你起引擎）
-* Check Number 是 4 字符（例：FLD7 / GM5HG0A 里取前 4 位那种，按机型不同）
+Prerequisites
+-------------
+* MyASUS is signed in and parked on the "User Center → Member exclusive coupons" page
+* the target SN / model have been injected with device_inject.py (this script starts the engine for you by default)
+* Check Number is 4 characters (e.g. the first 4 of FLD7 / GM5HG0A, depending on the model)
 """
 import argparse
 import os
@@ -75,7 +76,7 @@ Add-Type -AssemblyName UIAutomationTypes
 
 $AE = [System.Windows.Automation.AutomationElement]
 $SUCCESS_PAT = 'successful|Success!|Success |Redeem code|redeem code|Congratulations|Open Google|Redemption complete'
-$FAIL_PAT    = 'Redemption failed|backend|Error message|Please try again|伺服器發生問題|伺服器发生问题|無法兌換|无法兑换|錯誤訊息|错误讯息|稍後重試|稍后重试|已兌換|已兑换|已領取|已领取|發生錯誤|发生错误'
+$FAIL_PAT    = 'Redemption failed|backend|Error message|Please try again|伺服器發生問題|伺服器发生问题|無法兌換|无法兑换|錯誤訊息|错误讯息|稍後重試|稍后重试|已兌換|已兑换|已領取|已领取|發生錯誤|发生错误'   # Chinese variants are the client's localized dialog text
 
 function Log([string]$m) {
   Write-Output ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $m)
@@ -144,10 +145,10 @@ while ($infinite -or $attempt -lt $maxAttempts) {
   $btn = By-Id $w 'RedeemItemButton'
   if (-not $btn) {
     Log 'no RedeemItemButton; navigating to coupons'
-    $uc = By-Name $w '使用者中心|User Center'
+    $uc = By-Name $w '使用者中心|User Center'   # UI literal: matches the client's localized sidebar label
     if ($uc) { Hit $uc; Start-Sleep -Milliseconds 700 }
     $w = Get-Win
-    $cp = By-Name $w '會員專屬優惠券|Member exclusive coupons|優惠券|Coupon'
+    $cp = By-Name $w '會員專屬優惠券|Member exclusive coupons|優惠券|Coupon'   # UI literal: localized coupon page label
     if ($cp) { Hit $cp; Start-Sleep -Milliseconds 2000 }
     $w = Get-Win
     $btn = By-Id $w 'RedeemItemButton'
@@ -276,14 +277,14 @@ def myasus_running():
 
 def start_engine(sn, model, model_override):
     if not os.path.exists(ENGINE):
-        log("找不到 device_inject.py，跳过注入守护")
+        log("device_inject.py not found; skipping the injection guard")
         return None
     cmd = [sys.executable, ENGINE, "watch", "--sn", sn, "--quiet"]
     if model:
         cmd += ["--model", model]
     if model_override:
         cmd += ["--model-override", model_override]
-    log("启动注入守护：%s" % " ".join(cmd[1:]))
+    log("starting injection guard: %s" % " ".join(cmd[1:]))
     return subprocess.Popen(cmd, cwd=HERE,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -291,7 +292,7 @@ def start_engine(sn, model, model_override):
 def run_worker(cn, sn, attempts, interval, submit_delay, dry_run):
     fd, path = tempfile.mkstemp(suffix=".ps1", prefix="myasus_redeem_")
     os.close(fd)
-    with open(path, "w", encoding="utf-8-sig") as f:   # BOM：PowerShell 5.1 解析中文必需
+    with open(path, "w", encoding="utf-8-sig") as f:   # BOM: PowerShell 5.1 needs it to parse the Chinese UI strings
         f.write(PS_TEMPLATE)
 
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path,
@@ -310,7 +311,7 @@ def run_worker(cn, sn, attempts, interval, submit_delay, dry_run):
         except Exception:
             pass
 
-    log("worker 启动：cn=%s sn=%s attempts=%s interval=%s" % (cn, sn or "-", attempts, interval))
+    log("worker start: cn=%s sn=%s attempts=%s interval=%s" % (cn, sn or "-", attempts, interval))
     p = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     rc = 1
     try:
@@ -325,7 +326,7 @@ def run_worker(cn, sn, attempts, interval, submit_delay, dry_run):
                     pass
         rc = p.wait()
     except KeyboardInterrupt:
-        log("收到 Ctrl+C，写停止标记")
+        log("Ctrl+C received; writing stop flag")
         try:
             with open(STOP_FILE, "w", encoding="utf-8") as f:
                 f.write("stop")
@@ -354,35 +355,35 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description="MyASUS 兑换 worker（UIA 自动化）")
-    ap.add_argument("--cn", required=True, help="Check Number，4 字符")
-    ap.add_argument("--sn", default="", help="注入的目标 SN（用于命名激活链接）")
-    ap.add_argument("--model", default="", help="用于定位字段的机型（默认 WMI 自动）")
-    ap.add_argument("--model-override", default="", help="同时改机型")
-    ap.add_argument("--attempts", type=int, default=0, help="0 = 无限")
+    ap = argparse.ArgumentParser(description="MyASUS redemption worker (UIA automation)")
+    ap.add_argument("--cn", required=True, help="Check Number, 4 characters")
+    ap.add_argument("--sn", default="", help="target SN for injection (also used to name the activation link)")
+    ap.add_argument("--model", default="", help="model used for locating fields (defaults to WMI auto)")
+    ap.add_argument("--model-override", default="", help="also change the model")
+    ap.add_argument("--attempts", type=int, default=0, help="0 = unlimited")
     ap.add_argument("--interval", type=float, default=0.3)
     ap.add_argument("--submit-delay", type=float, default=0.8)
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--no-engine", action="store_true", help="不自动起注入守护")
-    ap.add_argument("--ps1-only", action="store_true", help="只生成 ps1 到当前目录")
+    ap.add_argument("--no-engine", action="store_true", help="do not start the injection guard automatically")
+    ap.add_argument("--ps1-only", action="store_true", help="only write the ps1 to the current directory")
     a = ap.parse_args()
 
     if not re.fullmatch(r"[A-Za-z0-9]{2,8}", a.cn):
-        log("--cn 看起来不对：Check Number 一般是 4 位字母数字")
+        log("--cn looks wrong: a Check Number is usually 4 alphanumeric characters")
         return 2
     if a.sn and not a.sn.isalnum():
-        log("--sn 只能是大写字母和数字")
+        log("--sn may contain only uppercase letters and digits")
         return 2
 
     if a.ps1_only:
         out = os.path.join(HERE, "redeem_loop_generated.ps1")
         with open(out, "w", encoding="utf-8-sig") as f:
             f.write(PS_TEMPLATE)
-        log("已生成 %s" % out)
+        log("generated %s" % out)
         return 0
 
     if not myasus_running():
-        log("MyASUS 没在运行 —— 先打开并登录，停在會員專屬優惠券页")
+        log("MyASUS is not running — open it, sign in, and park on the Member exclusive coupons page")
         return 3
 
     engine = None
@@ -399,11 +400,11 @@ def main():
         except Exception:
             engine.kill()
 
-    log("worker 退出码 %d%s" % (rc, "（成功）" if rc == 0 else ""))
+    log("worker exit code %d%s" % (rc, " (success)" if rc == 0 else ""))
     link_file = os.path.join(HERE, "activation_link_%s.txt" % ((a.sn or "unknown").replace("/", "_")))
     if os.path.exists(link_file):
         with open(link_file, encoding="utf-8") as f:
-            log("激活链接：%s" % f.read().strip())
+            log("activation link: %s" % f.read().strip())
     return rc
 
 

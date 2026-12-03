@@ -1,63 +1,69 @@
 # -*- coding: utf-8 -*-
 """
-MyASUS 设备身份注入引擎 v2  device_inject.py
-============================================
+MyASUS device identity injection engine v2  device_inject.py
+============================================================
 
-原理（一句话）
---------------
-不动任何字符串内容，只改 UserCenterPluginModel 里两个引用字段的 8 字节指针：
-    写内存前： CurrentDeviceSN  -> "本机真实 SN 字符串对象"
-    写内存后： CurrentDeviceSN  -> "构造出来的目标 SN 字符串对象"
-字符串对象本身是合法 .NET String（有 MethodTable、有长度头、长度与实际字符数一致），
-所以 GC 遍历对象链不会算错地址，也不用管目标 SN 有多长。
+Principle (in one sentence)
+---------------------------
+No string content is touched; only the 8-byte pointers of two reference fields in UserCenterPluginModel:
+    before the write:  CurrentDeviceSN  -> "the machine's real SN string object"
+    after the write:   CurrentDeviceSN  -> "constructed target SN string object"
+The string object itself is a valid .NET String (it has a MethodTable, a length header, and a length equal
+to the actual character count), so GC traversal of the object chain computes the correct next address, and
+the target SN's length does not matter.
 
-为什么不用别的做法
-------------------
-* 改字符内容 + 空格补齐：只能等长；服务端按整串比对，短了就是无效值（Result 11）。
-* 改字符内容 + 改长度头：对象逻辑尺寸变小，GC 按长度头算下一个对象地址 → clr.dll
-  0xc0000005 / 进程退出码 80131506。
-* 等长覆盖现成字符串：目标字符串必须已经在堆里出现过（要先在客户端显示一次）。
+Why not the other approaches
+----------------------------
+* edit the characters + pad with spaces: equal length only; the server compares the whole string, so a
+  shorter value is invalid (Result 11).
+* edit the characters + edit the length header: the object's logical size shrinks, and the GC computes the
+  next object address from the length header → clr.dll 0xc0000005 / process exit code 80131506.
+* equal-length overwrite of an existing string: the target string must already exist in the heap (it has
+  to have been displayed by the client once).
 
-v2 用 VirtualAllocEx 在目标进程里分配一块内存，手工写一个合法 String 对象头，
-把字段指过去 —— 任意长度、任意机型、不依赖堆里已有该字符串。
+v2 uses VirtualAllocEx to allocate a block inside the target process, hand-writes a valid String object
+header, and points the field at it — any length, any model, with no dependency on the string already
+existing in the heap.
 
-字段定位（.NET x64 布局）
-------------------------
-    String 对象：[MethodTable 8][length int32 4][chars UTF-16 ...]
-    obj+0x00 MethodTable（必须指向 MEM_IMAGE 区里的真实 .NET 类型表）
+Field location (.NET x64 layout)
+--------------------------------
+    String object: [MethodTable 8][length int32 4][chars UTF-16 ...]
+    obj+0x00 MethodTable (must point at a real .NET type table inside a MEM_IMAGE region)
     obj+0x08 length
     obj+0x0C chars
 
-UserCenterPluginModel 里三个属性相邻声明，形成六元组：
-    [SN][CN][Model][?][?][?]   每个槽都是 String 引用
-用"当前机型字符串"当锚点：
-  1. 全内存找 content == 机型 的合法 String 对象；
-  2. 全内存搜"值等于该对象基址"的 8 字节对齐槽 → 候选 model 槽；
-  3. 校验 model 槽前后：-16 是 SN 槽、-8 是 CN 槽（CN 必须是空串）、
-     +8/+16/+24 也都是同 MethodTable 的 String；
-  4. 通过校验的 -16 就是 CurrentDeviceSN 字段地址。
+The three properties in UserCenterPluginModel are declared adjacently, forming a six-slot tuple:
+    [SN][CN][Model][?][?][?]   every slot is a String reference
+Using "the currently displayed model string" as the anchor:
+  1. scan all memory for a valid String object whose content == the model;
+  2. scan all memory for 8-byte-aligned slots whose value equals that object's base → candidate model slots;
+  3. validate around the model slot: -16 is the SN slot, -8 is the CN slot (CN must be the empty string),
+     and +8/+16/+24 are all Strings with the same MethodTable;
+  4. the validated -16 is the address of the CurrentDeviceSN field.
 
-用法
-----
-    python device_inject.py probe                 # 只定位，不写
-    python device_inject.py patch --sn TARGET_SN  # 写一次 + 读回验证
-    python device_inject.py watch --sn TARGET_SN  # 持续守护（默认每 20ms 校准一次）
+Usage
+-----
+    python device_inject.py probe                 # locate only, do not write
+    python device_inject.py patch --sn TARGET_SN  # write once + read back to verify
+    python device_inject.py watch --sn TARGET_SN  # continuous guard (recalibrates every 20ms by default)
     python device_inject.py watch --sn TARGET_SN --model-override FA608PM --duration 1800
-    python device_inject.py models                # 列出进程里所有像机型的字符串
+    python device_inject.py models                # list every model-looking string in the process
 
-常用参数
-    --model 机型字符串（用于定位），默认取 WMI Win32_BaseBoard.Product
-    --model-override 同时把 CurrentDeviceModel 改成这个值
-    --discover-models "FA608PM,GM5HG0A,FX608JMR" 额外用于定位的机型名
-    --interval 0.02 校准间隔（秒）
-    --duration 0 运行时长，0 = 一直跑
-    --pid 指定进程号
-    --launch 没找到进程时尝试启动 MyASUS
+Common parameters
+    --model model string (used for locating), defaults to WMI Win32_BaseBoard.Product
+    --model-override also change CurrentDeviceModel to this value
+    --discover-models "FA608PM,GM5HG0A,FX608JMR" additional model names used for locating
+    --interval 0.02 recalibration interval (seconds)
+    --duration 0 run time, 0 = run forever
+    --pid target process id
+    --launch try to launch MyASUS when the process is not found
 
-前提：MyASUS 已登录，进入过一次「会员中心 / 我的產品」，让 UserCenterPluginModel 实例存在。
-权限：需要管理员（跨完整性级别读写在 AsusMyASUS.exe 里）。
+Prerequisite: MyASUS is signed in and has entered "Member Center / My Products" once, so a
+UserCenterPluginModel instance exists.
+Permissions: administrator required (reading and writing across integrity levels inside AsusMyASUS.exe).
 
-作者注：所有改动只存在于 MyASUS 进程内存，重启客户端即完全恢复，磁盘无痕。
+Author's note: all changes live only in MyASUS process memory; restarting the client fully restores them,
+leaving nothing on disk.
 """
 import argparse
 import ctypes
@@ -182,7 +188,7 @@ def find_pids(exe=EXE):
 
 
 def detect_model():
-    """本机机型（主板 Product 字段，MyASUS 展示的就是这个）"""
+    """Local model (the motherboard Product field, which is what MyASUS displays)"""
     try:
         out = subprocess.check_output(
             ["powershell", "-NoProfile", "-Command",
@@ -198,7 +204,7 @@ def detect_model():
 
 
 class MemProc:
-    """一个 MyASUS 进程的内存视图"""
+    """A memory view of one MyASUS process"""
 
     def __init__(self, pid):
         self.pid = pid
@@ -206,7 +212,7 @@ class MemProc:
             PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION,
             False, pid)
         if not self.h:
-            raise OSError("OpenProcess 失败，Win32 错误 %d（多半是没用管理员运行）"
+            raise OSError("OpenProcess failed, Win32 error %d (most likely not running as administrator)"
                           % ctypes.get_last_error())
         self.regions = []           # (base, size, protect, type)
         addr = 0
@@ -244,7 +250,7 @@ class MemProc:
         p = kernel32.VirtualAllocEx(self.h, None, size, MEM_COMMIT | MEM_RESERVE,
                                     PAGE_READWRITE)
         if not p:
-            raise OSError("VirtualAllocEx 失败，Win32 错误 %d" % ctypes.get_last_error())
+            raise OSError("VirtualAllocEx failed, Win32 error %d" % ctypes.get_last_error())
         return p
 
     # --- typed reads
@@ -267,14 +273,14 @@ class MemProc:
         return None
 
     def plausible_mt(self, ptr):
-        """MethodTable 必须落在映像区（DLL/EXE）里，且 8 字节对齐"""
+        """The MethodTable must live in an image region (DLL/EXE) and be 8-byte aligned"""
         if not ptr or ptr % 8:
             return False
         r = self.region_of(ptr)
         return bool(r and r[3] == MEM_IMAGE)
 
     def str_at(self, obj, mt=None):
-        """按 .NET String 布局读对象内容；给出 mt 时强校验"""
+        """Read object contents using the .NET String layout; enforce mt when given"""
         if not obj:
             return None
         m = self.q(obj)
@@ -319,7 +325,7 @@ class MemProc:
         return [a for a in self.scan(pat, chunk) if a % 8 == 0]
 
     def find_string_objects(self, text):
-        """找 content == text 的合法 String 对象，返回 (对象基址列表, MethodTable)"""
+        """Find valid String objects whose content == text; returns (object base list, MethodTable)"""
         if not text:
             return [], None
         hits = self.scan(text.encode("utf-16le"))
@@ -337,7 +343,7 @@ class MemProc:
         return sorted({o for o, mt in cand if mt == best_mt}), best_mt
 
     def create_remote_string(self, text, mt):
-        """在目标进程里造一个合法 String 对象（GC 堆之外，不会被移动/回收）"""
+        """Build a valid String object inside the target process (outside the GC heap, so it is never moved or collected)"""
         total = 0x20 + len(text.encode("utf-16le")) + 8
         alloc = self.alloc(max(0x100, total))
         obj = alloc + 0x10
@@ -348,7 +354,7 @@ class MemProc:
         buf[0x1C:0x1C + len(raw)] = raw
         buf[0x1C + len(raw):0x1C + len(raw) + 2] = b"\0\0"
         if not self.write(alloc, bytes(buf)):
-            raise OSError("写入远程字符串失败 @ %#x" % alloc)
+            raise OSError("failed to write remote string @ %#x" % alloc)
         return obj
 
     def close(self):
@@ -360,8 +366,8 @@ class MemProc:
 # ------------------------------------------------------- field discovery
 def find_model_fields(mp, model, mt_hint=None, sn_expect=None):
     """
-    定位 UserCenterPluginModel 的字符串字段块，返回 (SN 字段地址列表, MethodTable)。
-    六元组布局：[SN][CN][Model][+8][+16][+24]
+    Locate the string field block of UserCenterPluginModel; returns (SN field address list, MethodTable).
+    Six-slot layout: [SN][CN][Model][+8][+16][+24]
     """
     objs, mt = mp.find_string_objects(model)
     if mt_hint and not mt:
@@ -379,11 +385,11 @@ def find_model_fields(mp, model, mt_hint=None, sn_expect=None):
                 mp.q(ref + 8), mp.q(ref + 16), mp.q(ref + 24)]
         if any(not v for v in vals):
             continue
-        if vals[2] not in objs:                     # ref 处必须是机型对象
+        if vals[2] not in objs:                     # the slot at ref must be the model object
             continue
         if mp.q(vals[0]) != mt or mp.q(vals[1]) != mt:
             continue
-        if mp.str_at(vals[1], mt) != "":            # CN 槽是空串
+        if mp.str_at(vals[1], mt) != "":            # the CN slot is the empty string
             continue
         sn = mp.str_at(vals[0], mt)
         if sn is None or (sn_expect is not None and sn not in ("", sn_expect)):
@@ -394,7 +400,7 @@ def find_model_fields(mp, model, mt_hint=None, sn_expect=None):
                 good = False
                 break
         if good:
-            fields.append(ref - 16)                 # SN 槽
+            fields.append(ref - 16)                 # SN slot
     return sorted(set(fields)), mt
 
 
@@ -430,7 +436,7 @@ def do_probe(args):
     models = collect_models(args)
     pids = [args.pid] if args.pid else find_pids(args.exe)
     if not pids:
-        log.error("%s 不在运行" % args.exe)
+        log.error("%s is not running" % args.exe)
         return 3
     rc = 0
     for pid in pids:
@@ -441,16 +447,16 @@ def do_probe(args):
             rc = 3
             continue
         try:
-            log.info("PID %d 已连接，%d 个内存区" % (pid, len(mp.regions)))
+            log.info("PID %d connected, %d memory regions" % (pid, len(mp.regions)))
             fields, mt = wait_fields(mp, models, None, tries=args.wait, every=1.0)
-            log.info("试过的机型锚点：%r" % (models,))
+            log.info("model anchors tried: %r" % (models,))
             if not fields:
-                log.warning("没找到字段块 —— 先在 MyASUS 里打开「会员中心 / 我的產品」")
+                log.warning("no field block found — first open \"Member Center / My Products\" in MyASUS")
                 rc = 4
                 continue
-            log.info("MethodTable = %#x，字段块 %d 个" % (mt, len(fields)))
+            log.info("MethodTable = %#x, %d field blocks" % (mt, len(fields)))
             for d in describe(mp, fields, mt):
-                log.info("  SN字段=%#x  SN=%r  CN=%r  Model=%r"
+                log.info("  SN field=%#x  SN=%r  CN=%r  Model=%r"
                          % (d["field"], d["sn"], d["cn"], d["model"]))
         finally:
             mp.close()
@@ -460,20 +466,20 @@ def do_probe(args):
 def do_models(args):
     pids = [args.pid] if args.pid else find_pids(args.exe)
     if not pids:
-        log.error("%s 不在运行" % args.exe)
+        log.error("%s is not running" % args.exe)
         return 3
     mp = MemProc(pids[0])
     try:
         seen = {}
-        # 只统计候选锚点在堆里出现了几个合法 String 对象
+        # only count how many valid String objects each candidate anchor appears as in the heap
         for m in collect_models(args):
             objs, mt = mp.find_string_objects(m)
             if objs:
                 seen[m] = (len(objs), mt)
         for m, (n, mt) in sorted(seen.items()):
-            print("%-14s 对象 %d 个  MT %s" % (m, n, ("%#x" % mt) if mt else "-"))
+            print("%-14s objects=%d  MT %s" % (m, n, ("%#x" % mt) if mt else "-"))
         if not seen:
-            print("一个都没匹配到；用 --discover-models 多列几个机型名")
+            print("nothing matched; pass more model names via --discover-models")
     finally:
         mp.close()
     return 0
@@ -481,22 +487,22 @@ def do_models(args):
 
 def do_patch(args, loop=False):
     models = collect_models(args)
-    log.info("用来定位的机型锚点：%r" % (models,))
+    log.info("model anchors used for locating: %r" % (models,))
     deadline = time.time() + args.duration if args.duration > 0 else None
     last_pid = None
     launched = False
     while True:
         if deadline and time.time() > deadline:
-            log.info("到时退出")
+            log.info("duration reached, exiting")
             return 0
         pids = [args.pid] if args.pid else find_pids(args.exe)
         if not pids:
             if args.launch and not launched:
-                log.info("MyASUS 没在跑，尝试启动")
+                log.info("MyASUS is not running; attempting to launch")
                 subprocess.Popen(["explorer.exe", APP_ID])
                 launched = True
             if not loop:
-                log.error("%s 不在运行" % args.exe)
+                log.error("%s is not running" % args.exe)
                 return 3
             time.sleep(2)
             continue
@@ -520,55 +526,55 @@ def run_for_pid(pid, args, models, deadline, loop, should_stop=None):
     try:
         fields, mt = wait_fields(mp, models, deadline, tries=(120 if loop else 8))
         if not fields:
-            log.warning("PID %d 没找到 UserCenterPluginModel 字段块（先打开会员中心）" % pid)
+            log.warning("PID %d: no UserCenterPluginModel field block found (open Member Center first)" % pid)
             return 4
 
         cur = describe(mp, fields, mt)
-        log.info("PID %d 字段块 %d 个，MT=%#x" % (pid, len(fields), mt))
+        log.info("PID %d: %d field blocks, MT=%#x" % (pid, len(fields), mt))
         for d in cur:
-            log.info("  现用 SN=%r CN=%r Model=%r" % (d["sn"], d["cn"], d["model"]))
+            log.info("  current SN=%r CN=%r Model=%r" % (d["sn"], d["cn"], d["model"]))
 
         sn_objs, _ = mp.find_string_objects(args.sn)
         if sn_objs:
             sn_obj = sn_objs[0]
-            log.info("堆里已有目标 SN 对象 %#x，直接复用" % sn_obj)
+            log.info("target SN object already in heap at %#x; reusing it" % sn_obj)
         else:
             sn_obj = mp.create_remote_string(args.sn, mt)
-            log.info("已构造目标 SN 对象 %#x (%r)" % (sn_obj, args.sn))
+            log.info("built target SN object %#x (%r)" % (sn_obj, args.sn))
 
         model_obj = None
         if args.model_override:
             model_obj = mp.create_remote_string(args.model_override, mt)
-            log.info("已构造机型对象 %#x (%r)" % (model_obj, args.model_override))
+            log.info("built model object %#x (%r)" % (model_obj, args.model_override))
 
         for f in fields:
             ok = mp.write(f, struct.pack("<Q", sn_obj))
             if model_obj:
                 mp.write(f + 16, struct.pack("<Q", model_obj))
-            log.info("写入 SN 字段 %#x ok=%s 读回=%r 机型读回=%r"
+            log.info("wrote SN field %#x ok=%s readback=%r model readback=%r"
                      % (f, ok,
                         mp.str_at(mp.q(f) or 0, mt),
                         mp.str_at(mp.q(f + 16) or 0, mt)))
 
         if not loop:
-            log.info("单次注入完成；重启 MyASUS 即恢复")
+            log.info("single injection complete; restarting MyASUS restores everything")
             return 0
 
-        # 守护：App 会重置字段或重建 model 实例，需要持续校准
+        # guard: the app resets fields or rebuilds the model instance, so continuous recalibration is required
         interval = max(0.002, args.interval)
         last_sn = sn_obj
-        log.info("进入守护模式，间隔 %.3fs" % interval)
+        log.info("entering guard mode, interval %.3fs" % interval)
         while True:
             if deadline and time.time() > deadline:
-                log.info("守护结束")
+                log.info("guard finished")
                 return 0
             if should_stop and should_stop():
-                log.info("收到停止信号，守护结束")
+                log.info("stop signal received, guard finished")
                 return 0
             for f in list(fields):
                 cur_ptr = mp.q(f)
                 if cur_ptr is None:
-                    log.warning("字段 %#x 读不到（进程退出？）" % f)
+                    log.warning("field %#x unreadable (process exited?)" % f)
                     fields.remove(f)
                     continue
                 if mp.str_at(cur_ptr, mt) == args.sn:
@@ -577,21 +583,21 @@ def run_for_pid(pid, args, models, deadline, loop, should_stop=None):
                 if mp.str_at(last_sn, mt) != args.sn:
                     try:
                         last_sn = mp.create_remote_string(args.sn, mt)
-                        log.info("重建目标 SN 对象 %#x" % last_sn)
+                        log.info("rebuilt target SN object %#x" % last_sn)
                     except Exception as e:
-                        log.warning("重建失败 %s" % e)
+                        log.warning("rebuild failed: %s" % e)
                         fields.remove(f)
                         continue
                 ok = mp.write(f, struct.pack("<Q", last_sn))
-                log.info("校准 SN 字段 %#x（原值 %r）ok=%s"
+                log.info("recalibrated SN field %#x (previous value %r) ok=%s"
                          % (f, mp.str_at(cur_ptr, mt), ok))
                 if model_obj:
                     curm = mp.q(f + 16)
                     if curm is not None and mp.str_at(curm, mt) != args.model_override:
                         mp.write(f + 16, struct.pack("<Q", model_obj))
-                        log.info("校准 Model 字段 %#x" % (f + 16))
+                        log.info("recalibrated Model field %#x" % (f + 16))
             if not fields:
-                log.info("没有可用字段了，退出等重连")
+                log.info("no usable fields left; exiting to await reconnection")
                 return 0
             time.sleep(interval)
     finally:
@@ -625,17 +631,17 @@ def main():
     except Exception:
         pass
 
-    ap = argparse.ArgumentParser(description="MyASUS 设备身份注入引擎 v2")
+    ap = argparse.ArgumentParser(description="MyASUS device identity injection engine v2")
     ap.add_argument("cmd", nargs="?", default="probe",
                     choices=["probe", "patch", "watch", "models"])
-    ap.add_argument("--sn", default="", help="目标 SN")
-    ap.add_argument("--model", default="", help="用于定位的机型（默认 WMI 自动检测）")
-    ap.add_argument("--model-override", default="", help="同时改 CurrentDeviceModel")
-    ap.add_argument("--discover-models", default="", help="额外机型名，逗号分隔")
+    ap.add_argument("--sn", default="", help="target SN")
+    ap.add_argument("--model", default="", help="model used for locating (defaults to WMI auto-detect)")
+    ap.add_argument("--model-override", default="", help="also change CurrentDeviceModel")
+    ap.add_argument("--discover-models", default="", help="additional model names, comma-separated")
     ap.add_argument("--interval", type=float, default=0.02)
-    ap.add_argument("--duration", type=float, default=0.0, help="秒，0=一直")
+    ap.add_argument("--duration", type=float, default=0.0, help="seconds, 0 = run forever")
     ap.add_argument("--pid", type=int, default=0)
-    ap.add_argument("--wait", type=int, default=20, help="probe 时等字段块出现的最多轮数")
+    ap.add_argument("--wait", type=int, default=20, help="max rounds to wait for the field block during probe")
     ap.add_argument("--exe", default=EXE)
     ap.add_argument("--launch", action="store_true")
     ap.add_argument("--log", default=DEFAULT_LOG)
@@ -646,10 +652,10 @@ def main():
     args.exe = args.exe
 
     if args.cmd in ("patch", "watch") and not args.sn:
-        log.error("--sn 必填")
+        log.error("--sn is required")
         return 2
     if args.sn and not args.sn.isalnum():
-        log.error("SN 只能是大写字母和数字")
+        log.error("SN may contain only uppercase letters and digits")
         return 2
 
     if args.cmd == "probe":
@@ -665,5 +671,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main() or 0)
     except KeyboardInterrupt:
-        log.info("中断")
+        log.info("interrupted")
         sys.exit(0)
