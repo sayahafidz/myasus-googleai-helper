@@ -1,4 +1,4 @@
-# 本机密钥与个人数据，永不入库
+# local keys and personal data; never commit
 kv_extract.json
 daemon_config.json
 config.json

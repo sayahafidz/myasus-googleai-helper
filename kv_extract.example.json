@@ -1,5 +1,5 @@
 {
-  "_comment": "把从本机 MyASUS 安装目录提取出来的 KVBox 数据填进来。本文件是模板，真实文件叫 kv_extract.json，已被 .gitignore 挡住。",
+  "_comment": "Fill in the KVBox data extracted from the local MyASUS install directory. This file is a template; the real file is kv_extract.json, which .gitignore already excludes.",
   "kvbox_key": [
     "AAAAAAAAAAAAAAAA",
     "BBBBBBBBBBBBBBBB",
@@ -10,8 +10,8 @@
     "GGGGGGGGGGGGGGGG",
     "HHHHHHHHHHHHHHHH"
   ],
-  "commonvalidate_secret": "base64(AES 密文，解出 {Id, Key})",
+  "commonvalidate_secret": "base64(AES ciphertext, decrypts to {Id, Key})",
   "commonvalidate_rsa": "<RSAKeyValue><Modulus>base64</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>",
-  "member_token_secret": "base64(AES 密文，MemberToken 用)",
+  "member_token_secret": "base64(AES ciphertext, used by MemberToken)",
   "member_token_rsa": "<RSAKeyValue><Modulus>base64</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
 }
